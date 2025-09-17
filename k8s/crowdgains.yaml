@@ -1,0 +1,145 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: crowdgains-secret
+  namespace: crowdgains
+type: Opaque
+stringData:
+  JWT_SECRET: "REPLACE_WITH_JWT_SECRET"
+  COMPANY_NAME: "REPLACE_WITH_COMPANY_NAME"
+  ADMIN_EMAIL: "REPLACE_WITH_ADMIN_EMAIL"
+  ADMIN_PASSWORD: "REPLACE_WITH_ADMIN_PASSWORD"
+  DNS_PROVISION_URL: "https://provision.crowdgains.com"
+  DNS_DOMAIN: "roas.crowdgains.com"
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: crowdgains-pvc
+  namespace: crowdgains
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crowdgains
+  namespace: crowdgains
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: crowdgains
+  template:
+    metadata:
+      labels:
+        app: crowdgains
+    spec:
+      containers:
+      - name: crowdgains
+        image: crowdgains/core:latest
+        ports:
+        - containerPort: 8181
+        env:
+        - name: CROWDGAINS_HOST
+          value: "0.0.0.0"
+        - name: CROWDGAINS_PORT
+          value: "8181"
+        - name: POSTGRES_HOST
+          value: "postgres"
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_PASSWORD
+        - name: POSTGRES_DBNAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_DB
+        - name: POSTGRES_SSLMODE
+          value: "disable"
+        - name: AUTH_ACCESS_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: crowdgains-secret
+              key: JWT_SECRET
+        - name: AUTH_ACCESS_EXPIRE
+          value: "86400"
+        - name: DNS_ENABLED
+          value: "true"
+        - name: DNS_PROVISION_URL
+          valueFrom:
+            secretKeyRef:
+              name: crowdgains-secret
+              key: DNS_PROVISION_URL
+        - name: DNS_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: crowdgains-secret
+              key: DNS_DOMAIN
+        - name: CLICKHOUSE_ENABLED
+          value: "false"
+        - name: NATS_ENABLED
+          value: "false"
+        - name: COMPANY_NAME
+          valueFrom:
+            secretKeyRef:
+              name: crowdgains-secret
+              key: COMPANY_NAME
+        - name: ADMIN_EMAIL
+          valueFrom:
+            secretKeyRef:
+              name: crowdgains-secret
+              key: ADMIN_EMAIL
+        - name: ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: crowdgains-secret
+              key: ADMIN_PASSWORD
+        volumeMounts:
+        - name: crowdgains-storage
+          mountPath: /app/data
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8181
+          initialDelaySeconds: 60
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8181
+          initialDelaySeconds: 30
+          periodSeconds: 10
+      volumes:
+      - name: crowdgains-storage
+        persistentVolumeClaim:
+          claimName: crowdgains-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: crowdgains
+  namespace: crowdgains
+spec:
+  selector:
+    app: crowdgains
+  ports:
+  - port: 80
+    targetPort: 8181
+  type: LoadBalancer
